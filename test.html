@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ניהול חניה בבניין · עמנואל זמיר 8 · גרסה 3.5 · 20/11/2026 -->
+<!-- ניהול חניה בבניין · עמנואל זמיר 8 · גרסה 3.7 · 09/12/2026 -->
 <html lang="he" dir="rtl">
 <head>
 <meta charset="utf-8">
@@ -186,6 +186,10 @@ form.card input[type=text], form.card input[type=number], form.card input[type=d
 .share-ic { display: inline-block; vertical-align: middle; color: var(--sign); }
 .btn-ok { flex: 1; height: 44px; border: 0; border-radius: 12px; background: var(--ok); color: var(--surface); font-weight: 700; }
 .btn-gray { height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--sunk); }
+.dhead { position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 10px 2px 6px; display: flex; align-items: center; gap: 8px; }
+.dhead b { font-size: 16px; }
+.dhead .cnt { font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--sign-soft); color: var(--sign); }
+.sub-lbl { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .foot { text-align: center; font-size: 12px; color: var(--muted); margin-top: 4px; }
 .foot button { border: 0; background: transparent; color: var(--sign); text-decoration: underline; font-size: 12px; padding: 4px; }
 
@@ -221,7 +225,7 @@ form.card input[type=text], form.card input[type=number], form.card input[type=d
     <button class="apt-btn" id="aptBtn" type="button">דירה —</button>
   </header>
 
-  <nav class="days" aria-label="בחירת יום">
+  <nav class="days" aria-label="בחירת יום" hidden>
     <button class="day" type="button" data-off="0">היום</button>
     <button class="day" type="button" data-off="1">מחר</button>
     <label class="day" id="otherDay">תאריך אחר <input type="date" id="dayPick" aria-label="בחר תאריך"></label>
@@ -300,15 +304,8 @@ form.card input[type=text], form.card input[type=number], form.card input[type=d
     <div class="stat"><span class="muted">ממתינים בתור</span><b id="statWait">–</b></div>
   </div>
 
-  <section class="card">
-    <h2 id="queueTitle">תור הבקשות</h2>
-    <div id="queueList"><div class="loading">טוען…</div></div>
-  </section>
-
-  <section class="card">
-    <h2 id="offersTitle">חניות שנמסרו</h2>
-    <div id="offersList"></div>
-  </section>
+  <div class="muted" style="margin:-4px 2px 8px">בכל הימים הקרובים</div>
+  <div id="dayList"><div class="loading">טוען…</div></div>
 
   <section class="card install" id="installCard" hidden></section>
 
@@ -352,7 +349,7 @@ form.card input[type=text], form.card input[type=number], form.card input[type=d
 <script>
 var CONFIG = window.CONFIG || { API_URL: '', ONESIGNAL_APP_ID: '' };
 var APTS = 51;
-var VERSION = '3.5';
+var VERSION = '3.7';
 var editReq = null, editOff = null;
 var GROUP_URL = 'https://chat.whatsapp.com/LEOuJTs7H9wCfbiMCOFCmb';
 var MIN_MS = 30 * 60 * 1000;
@@ -459,52 +456,66 @@ function render() {
   });
   var reqById = {}; state.requests.forEach(function (r) { reqById[r.id] = r; });
 
-  var b = dayBounds();
-  var dayName = selectedDay().getTime() === startOfDay(new Date()).getTime() ? 'היום' : dayLabel(b[0]);
-  $('queueTitle').textContent = 'תור הבקשות · ' + dayName;
-  $('offersTitle').textContent = 'חניות שנמסרו · ' + dayName;
-
-  var queue = state.requests.filter(function (r) { return overlaps(r, b); })
-    .sort(function (x, y) { return x.createdAt - y.createdAt; });
-  var waiting = 0;
-  $('queueList').innerHTML = queue.length ? queue.map(function (r, i) {
-    var got = byReq[r.id] || [];
-    var gone = vacByReq[r.id] || [];
-    var ext = extByReq[r.id] || [];
-    var need = r.count - got.length - gone.length - ext.length;
-    if (need > 0) waiting++;
-    var tags = got.map(function (a) { return '<span class="bay">' + esc(a.spot) + '</span>'; }).join('') + ext.map(extHtml).join('') +
-      gone.map(function (a) { return '<span class="pill gone">' + esc(a.spot) + ' פונתה</span>'; }).join('');
-    if (need > 0) {
-      var ahead = blocker(r, queue, i);
-      tags += '<span class="pill wait">' + (got.length || ext.length ? 'עוד ' + need + ' ממתינות' : (r.count > 1 ? 'ממתין ל־' + r.count : 'ממתין')) +
-        (ahead ? ' · אחרי דירה ' + ahead : '') + '</span>';
-    }
-    return '<div class="item"><span class="pos">' + (i + 1) + '</span><div class="main"><div>דירה ' + r.apt + whoHtml(r) +
-      (r.count > 1 ? ' · ' + r.count + ' חניות' : '') + (r.mine ? '<span class="mine-tag">שלי</span>' : '') +
-      '</div><div class="muted">' + telHtml(r.phone) + rangeLabel(r.from, r.to) + ' · ביקש ' + dayLabel(r.createdAt) + ' ' + timeLabel(r.createdAt) +
-      '</div>' + noteHtml(r, need > 0) + '</div><div class="tags">' + tags + '</div></div>';
-  }).join('') : '<div class="empty">אין בקשות ליום הזה</div>';
-
-  var offers = state.offers.filter(function (o) { return overlaps(o, b); })
-    .sort(function (x, y) { return x.createdAt - y.createdAt; });
-  var free = 0;
-  $('offersList').innerHTML = offers.length ? offers.map(function (o) {
-    var used = (byOff[o.id] || []).map(function (a) { var r = reqById[a.reqId]; return r ? { r: r } : null; }).filter(Boolean);
-    if (!used.length) free++;
-    return '<div class="item"><span class="bay">' + esc(o.spot) + '</span><div class="main"><div>מדירה ' + o.apt + whoHtml(o) +
-      (o.mine ? '<span class="mine-tag">שלי</span>' : '') + '</div><div class="muted">' + telHtml(o.phone) + rangeLabel(o.from, o.to) +
-      '</div>' + timelineHtml(o, used) + '</div>' + (used.length ? '' : '<div class="tags"><span class="pill free">פנויה</span></div>') + '</div>';
-  }).join('') : '<div class="empty">עדיין לא נמסרו חניות ליום הזה</div>';
+  // כל הבקשות והחניות מהיום והלאה, מחולקות לפי היום שבו הן מתחילות
+  var now = Date.now(), today = startOfDay(new Date()).getTime();
+  function gkey(x) { return startOfDay(new Date(Math.max(x.from, now))).getTime(); }
+  var groups = {};
+  function grp(k) { return groups[k] = groups[k] || { reqs: [], offs: [] }; }
+  state.requests.filter(function (r) { return r.to > now; }).forEach(function (r) { grp(gkey(r)).reqs.push(r); });
+  state.offers.filter(function (o) { return o.to > now; }).forEach(function (o) { grp(gkey(o)).offs.push(o); });
+  var keys = Object.keys(groups).map(Number).sort(function (x, y) { return x - y; });
+  var waiting = 0, free = 0;
+  var html = keys.map(function (k) {
+    var g = groups[k];
+    var queue = g.reqs.sort(function (x, y) { return x.createdAt - y.createdAt; });
+    var offers = g.offs.sort(function (x, y) { return x.from - y.from; });
+    var name = k === today ? 'היום · ' + dayLabel(k) : k === today + 86400000 ? 'מחר · ' + dayLabel(k) : dayLabel(k);
+    var cnt = [];
+    if (queue.length) cnt.push(queue.length === 1 ? 'בקשה 1' : queue.length + ' בקשות');
+    if (offers.length) cnt.push(offers.length === 1 ? 'חניה 1' : offers.length + ' חניות');
+    var out = '<div class="dhead"><b>' + name + '</b><span class="cnt">' + cnt.join(' · ') + '</span></div>';
+    if (queue.length) out += '<section class="card"><div class="sub-lbl">ממתינים לחניה</div>' + queue.map(function (r, i) {
+      var got = byReq[r.id] || [], gone = vacByReq[r.id] || [], ext = extByReq[r.id] || [];
+      var need = r.count - got.length - gone.length - ext.length;
+      if (need > 0) waiting++;
+      var tags = got.map(function (a) { return '<span class="bay">' + esc(a.spot) + '</span>'; }).join('') + ext.map(extHtml).join('') +
+        gone.map(function (a) { return '<span class="pill gone">' + esc(a.spot) + ' פונתה</span>'; }).join('');
+      if (need > 0) {
+        var ahead = blocker(r, queue, i);
+        tags += '<span class="pill wait">' + (got.length || ext.length ? 'עוד ' + need + ' ממתינות' : (r.count > 1 ? 'ממתין ל־' + r.count : 'ממתין')) +
+          (ahead ? ' · אחרי דירה ' + ahead : '') + '</span>';
+      }
+      return '<div class="item"><span class="pos">' + (i + 1) + '</span><div class="main"><div>דירה ' + r.apt + whoHtml(r) +
+        (r.count > 1 ? ' · ' + r.count + ' חניות' : '') + (r.mine ? '<span class="mine-tag">שלי</span>' : '') +
+        '</div><div class="muted">' + telHtml(r.phone) + dayRange(r.from, r.to, k) + ' · ביקש ' + dayLabel(r.createdAt) + ' ' + timeLabel(r.createdAt) +
+        '</div>' + noteHtml(r, need > 0) + '</div><div class="tags">' + tags + '</div></div>';
+    }).join('') + '</section>';
+    if (offers.length) out += '<section class="card"><div class="sub-lbl">חניות שנמסרו</div>' + offers.map(function (o) {
+      var used = (byOff[o.id] || []).map(function (a) { var r = reqById[a.reqId]; return r ? { r: r } : null; }).filter(Boolean);
+      if (!used.length) free++;
+      return '<div class="item"><span class="bay">' + esc(o.spot) + '</span><div class="main"><div>מדירה ' + o.apt + whoHtml(o) +
+        (o.mine ? '<span class="mine-tag">שלי</span>' : '') + '</div><div class="muted">' + telHtml(o.phone) + dayRange(o.from, o.to, k) +
+        '</div>' + timelineHtml(o, used) + '</div>' + (used.length ? '' : '<div class="tags"><span class="pill free">פנויה</span></div>') + '</div>';
+    }).join('') + '</section>';
+    return out;
+  }).join('');
+  $('dayList').innerHTML = html || '<section class="card"><div class="empty">אין בקשות או חניות בימים הקרובים</div></section>';
 
   $('statFree').textContent = free;
   $('statWait').textContent = waiting;
 
   renderMine(byReq, byOff, reqById);
   renderAlerts();
+  renderInstall();
 }
 
 // הבקשה הראשונה לפני r בתור, לזמנים חופפים, שעוד לא קיבלה את כל החניות שלה
+// שעות בתוך כותרת היום: "17:00–23:59", "20:00–08:00 למחרת", ומה שהתחיל קודם: "מ־ה׳ 03/12 20:00 עד 10:00"
+function dayRange(a, b, g) {
+  var next = g + 86400000, start = a < g ? 'מ־' + dayLabel(a) + ' ' + timeLabel(a) + ' עד ' : timeLabel(a) + '–';
+  var end = b <= next ? timeLabel(b) : b <= next + 86400000 ? timeLabel(b) + ' למחרת' : dayLabel(b) + ' ' + timeLabel(b);
+  return start + end;
+}
 function blocker(r, queue, i) {
   for (var k = 0; k < i; k++) {
     var q = queue[k];
@@ -674,7 +685,12 @@ function savedCode() {
 }
 var SHARE_SVG = '<svg class="share-ic" width="20" height="24" viewBox="0 0 22 26" aria-label="כפתור השיתוף"><path d="M11 2v14M6 7l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 11H4v13h14V11h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
 var ADD_SVG = '<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="2" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 6v8M6 10h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+// קוד העברה נדרש רק למי שכבר יש לו בקשות או מסירות בדפדפן. שכן חדש מדלג עליו
+function iosNeedsCode() {
+  return !!(state && (state.requests.some(function (r) { return r.mine; }) || state.offers.some(function (o) { return o.mine; })));
+}
 function installSteps(br) {
+  var need = iosNeedsCode();
   var list = [
     { t: 'קבלת קוד להפעלת האפליקציה וקבלת התראות', d: 'לוחצים על הכפתור הירוק. הקוד תקף 15 דקות.', code: 1 },
     { t: 'לוחצים על כפתור השיתוף', d: 'לוחצים על כפתור השיתוף ' + SHARE_SVG + '<br>לא רואים אותו? לוחצים על ⋯ ואז "שיתוף"', copy: 1 },
@@ -684,8 +700,11 @@ function installSteps(br) {
       '<div class="ist-pic"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><span style="color:var(--sign)">ביטול</span><b>הוסף למסך הבית</b><span class="ist-hl">הוסף</span></div>' +
       '<div style="display:flex;gap:8px;align-items:center"><span class="sign" style="width:28px;height:28px;font-size:17px;border-radius:7px">P</span>חניה זמיר 8</div></div>' +
       '<div style="margin-top:8px;font-weight:700">אחר כך חוזרים למסך הזה להמשך.</div>' },
-    { t: 'פותחים מהאייקון ומדביקים את הקוד', d: 'פותחים את "חניה זמיר 8" ממסך הבית, בוחרים "כן, יש לי קוד העברה", ומדביקים את הקוד.', last: 1 }
+    need
+      ? { t: 'פותחים מהאייקון, מדביקים את הקוד ומאשרים התראות', d: 'פותחים את "חניה זמיר 8" ממסך הבית, בוחרים "כן, יש לי קוד העברה" ומדביקים את הקוד. אחר כך לוחצים "הפעלת התראות" ו"אפשר".', last: 1 }
+      : { t: 'פותחים מהאייקון ומאשרים התראות', d: 'פותחים את "חניה זמיר 8" ממסך הבית, בוחרים "לא, אני מתחיל מחדש" ומזינים מספר דירה. אחר כך לוחצים "הפעלת התראות" ו"אפשר".', last: 1 }
   ];
+  if (!need) list.shift();
   if (br === 'inapp') list.unshift({ t: 'פותחים בספארי או בכרום',
     d: 'מהדפדפן הזה אי אפשר להתקין. מעתיקים את הקישור, פותחים את ספארי או כרום, ומדביקים בשורת הכתובת.' +
       '<a class="ist-url" href="' + SITE_URL + '" target="_blank" rel="noopener">' + SITE_URL.replace(/^https?:\/\//, '') + '</a>', open: 1 });
@@ -697,12 +716,53 @@ function androidHelp() {
   if (/SamsungBrowser/.test(ua)) return 'בסרגל התחתון לוחצים על שלוש הנקודות ⋮, בוחרים "הוסף דף אל" ואז "מסך הבית".';
   return 'לוחצים על שלוש הנקודות ⋮ למעלה מימין, ובוחרים "התקנת אפליקציה" או "הוספה למסך הבית".';
 }
+// ---------- כרטיס ההתקנה באנדרואיד ----------
+// בכרום: כפתור התקנה, הכנה לחלון Play Protect, ופתיחה מהאייקון. ב-Samsung Browser: קודם פותחים בכרום
+var instStepA = 0;
+function androidSteps() {
+  var samsung = /SamsungBrowser/.test(navigator.userAgent);
+  var play = '<div class="ist-pic" style="text-align:center"><div class="muted">Google Play Protect</div><b>מומלץ לסרוק את האפליקציה</b>' +
+    '<div style="display:flex;gap:8px;align-items:center;justify-content:center;margin:6px 0"><img src="icons/icon-192.png" alt="" style="width:28px;height:28px;border-radius:7px">חניה זמיר 8</div>' +
+    '<div class="ist-hl" style="display:block;border-radius:999px;padding:6px;margin:4px 10px;background:var(--sign);color:var(--on-sign);outline-color:var(--paint)">לסריקת האפליקציה</div>' +
+    '<div style="border-radius:999px;padding:6px;margin:4px 10px;background:var(--sign);color:var(--on-sign);opacity:.45">לא להתקין את האפליקציה</div></div>';
+  var list = [
+    { t: 'מתקינים את האפליקציה', install: 1,
+      d: deferredPrompt ? 'לוחצים על הכפתור הירוק, ובחלון שנפתח לוחצים "התקנה".'
+        : 'לוחצים על שלוש הנקודות ⋮ למעלה מימין, ובוחרים "התקנה ויצירת קיצור דרך" ואז "התקנה".' },
+    { t: 'אם קופץ חלון של Google Play Protect', d: 'לוחצים על הכפתור העליון, "לסריקת האפליקציה". זה רגיל ובטוח, והסריקה לוקחת כמה שניות.' + play },
+    { t: 'פותחים מהאייקון ומאשרים התראות', last: 1,
+      d: 'במסך הבית מופיע האייקון <img src="icons/icon-192.png" alt="" style="width:24px;height:24px;border-radius:6px;vertical-align:middle"> "חניה זמיר 8". פותחים אותו, לוחצים "הפעלת התראות" ו"אפשר".' }
+  ];
+  if (samsung) list.unshift({ t: 'פותחים בכרום', open: 1,
+    d: 'בדפדפן של סמסונג ההתראות לא מגיעות. מעתיקים את הקישור, פותחים את כרום ומדביקים בשורת הכתובת.' +
+      '<div class="ist-url">' + SITE_URL.replace(/^https?:\/\//, '') + '</div>' });
+  return list;
+}
+function renderAndroidInstall() {
+  var list = androidSteps();
+  if (list[0].open) instStepA = 0;
+  var html = '<h2>התקנת האפליקציה באנדרואיד</h2><div class="muted">פעם אחת, כדקה. שלב ' + (instStepA + 1) + ' מתוך ' + list.length + '</div><div style="margin-top:6px">';
+  list.forEach(function (st, k) {
+    var cls = k < instStepA ? 'done' : k === instStepA ? 'cur' : 'todo';
+    html += '<div class="ist ' + cls + '"><span class="n">' + (k < instStepA ? '✓' : k + 1) + '</span><span class="t">' + st.t + '</span></div>';
+    if (k !== instStepA) return;
+    html += '<div class="ist-det">' + st.d + '<div class="app-actions">';
+    if (st.open) html += '<button class="btn-ok" type="button" data-app="copylink">העתקת הקישור</button><button class="btn-gray" type="button" data-app="hide">לא עכשיו</button>';
+    else if (st.install && deferredPrompt) html += '<button class="btn-ok" type="button" data-app="install">התקנה</button><button class="btn-gray" type="button" data-app="hide">לא עכשיו</button>';
+    else if (st.install) html += '<button class="submit" type="button" data-app="anext">עשיתי, לשלב הבא</button><button class="btn-gray" type="button" data-app="hide">לא עכשיו</button>';
+    else if (st.last) html += '<button class="btn-gray" type="button" data-app="aback">חזרה</button><button class="btn-gray" type="button" data-app="hide">סגור</button>';
+    else html += '<button class="submit" type="button" data-app="anext">עשיתי, לשלב הבא</button><button class="btn-gray" type="button" data-app="aback">חזרה</button>';
+    html += '</div></div>';
+  });
+  return html + '</div>';
+}
 function renderInstall() {
   var c = $('installCard'), html = '';
   if (!isStandalone() && !store.get('parkingInstallHide')) {
     if (isIOS()) {
       var br = iosBrowser(), list = installSteps(br), code = savedCode();
       if (br === 'inapp') instStep = 0;
+      else if (!iosNeedsCode()) instStep = Math.min(instStep, list.length - 1);
       else if (!code) instStep = 0;
       else if (instStep < 1) instStep = 1;
       html = '<h2>התקנת האפליקציה באייפון</h2><div class="muted">פעם אחת, כדקה. אחר כך היא נפתחת במסך מלא ומקבלת התראות. שלב ' + (instStep + 1) + ' מתוך ' + list.length + '</div><div style="margin-top:6px">';
@@ -712,15 +772,18 @@ function renderInstall() {
         if (k !== instStep) return;
         html += '<div class="ist-det">';
         // בשלבים אחרי קבלת הקוד: קודם הקוד עם "העתק" ו"חזרה", ומתחת ההסבר
-        if (!st.code && !st.open) html += '<div class="ist-code" style="margin:0 0 10px"><span style="flex:1">הקוד שלך · <b>' + code + '</b></span>' +
+        if (!st.code && !st.open && code && iosNeedsCode()) html += '<div class="ist-code" style="margin:0 0 10px"><span style="flex:1">הקוד שלך · <b>' + code + '</b></span>' +
           '<button class="ist-cp" type="button" data-app="copycode">העתק</button><button class="ist-cp" type="button" data-app="instback">חזרה</button></div>';
         html += st.d + '<div class="app-actions">';
         if (st.open) html += '<button class="btn-ok" type="button" data-app="copylink">העתקת הקישור</button><button class="btn-gray" type="button" data-app="hide">לא עכשיו</button>';
         else if (st.code) html += '<button class="btn-ok" type="button" data-app="code">קבלת קוד</button><button class="btn-gray" type="button" data-app="hide">לא עכשיו</button>';
         else if (!st.last) html += '<button class="submit" type="button" data-app="' + (st.copy ? 'instnextcopy' : 'instnext') + '">עשיתי, לשלב הבא</button>';
+        if (!iosNeedsCode() && !st.open) html += k === 0 ? '<button class="btn-gray" type="button" data-app="hide">לא עכשיו</button>' : '<button class="btn-gray" type="button" data-app="instback">חזרה</button>';
         html += '</div></div>';
       });
       html += '</div>';
+    } else if (/Android/.test(navigator.userAgent)) {
+      html = renderAndroidInstall();
     } else {
       html = '<h2>התקנת האפליקציה</h2><div class="muted">' +
         (deferredPrompt ? 'אייקון במסך הבית, מסך מלא, והתראה כשתקבל חניה.' : androidHelp()) +
@@ -766,7 +829,11 @@ function appAction(a, btn) {
   if (a === 'push') enablePush();
   if (a === 'install' && deferredPrompt) {
     deferredPrompt.prompt();
-    deferredPrompt.userChoice.then(function () { deferredPrompt = null; renderAppCard(); });
+    deferredPrompt.userChoice.then(function (ch) {
+      deferredPrompt = null;
+      if (ch && ch.outcome === 'accepted') instStepA = Math.max(instStepA, 1);
+      renderAppCard();
+    });
   }
   if (a === 'code') {
     btn.disabled = true;
@@ -781,6 +848,8 @@ function appAction(a, btn) {
     pushTags(); renderFoot();
     notify({ kind: 'ok', title: a === 'reqsoff' ? 'לא תקבל התראות על בקשות של שכנים' : 'תקבל התראה כששכן מבקש חניה', sub: a === 'reqsoff' ? 'התראה כשאתה מקבל חניה תמשיך להגיע' : '' });
   }
+  if (a === 'anext') { instStepA++; renderInstall(); }
+  if (a === 'aback') { instStepA = Math.max(0, instStepA - 1); renderInstall(); }
   if (a === 'instnext') { instStep++; renderInstall(); }
   if (a === 'instnextcopy') {
     var cc = savedCode(); instStep++; renderInstall();
@@ -806,7 +875,12 @@ function appAction(a, btn) {
   }
 }
 window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferredPrompt = e; renderAppCard(); });
-window.addEventListener('appinstalled', function () { deferredPrompt = null; store.set('parkingInstallHide', '1'); renderAppCard(); });
+window.addEventListener('appinstalled', function () {
+  deferredPrompt = null;
+  if (/Android/.test(navigator.userAgent)) { var n = androidSteps().length; instStepA = n - 1; }
+  else store.set('parkingInstallHide', '1');
+  renderAppCard();
+});
 
 // התראות דרך OneSignal. מזהה הטלפון באפליקציה משמש גם לזיהוי בהתראות
 window.OneSignalDeferred = window.OneSignalDeferred || [];
@@ -862,7 +936,7 @@ $('toastX').onclick = function () { $('toast').classList.remove('show'); };
 function refresh() {
   if (pending > 0) return Promise.resolve();
   return call('getState', device).then(function (s) { state = s; render(); })
-    .catch(function (x) { if (!state) $('queueList').innerHTML = '<div class="empty">לא הצלחתי לטעון. ' + esc(errMsg(x)) + '</div>'; });
+    .catch(function (x) { if (!state) $('dayList').innerHTML = '<div class="empty">לא הצלחתי לטעון. ' + esc(errMsg(x)) + '</div>'; });
 }
 // שליחה ברקע: המסך כבר התעדכן, וכשהשרת עונה מגיע המצב האמיתי
 function run(fn, arg) {
